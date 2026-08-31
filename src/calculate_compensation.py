@@ -2,8 +2,6 @@ import os
 import logging
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, year, expr, sum as _sum, count, least, lit, broadcast
-
-# Assuming you added SILVER_DIR and GOLD_DIR to your config.py
 from config import SILVER_DIR, GOLD_DIR 
 
 # Setup basic logging for tracking the pipeline execution
@@ -18,13 +16,15 @@ def calculate_compensation():
     silver_closures_path = os.path.join(root_dir, SILVER_DIR, "street_closures_clean.parquet")
     gold_output_path = os.path.join(root_dir, GOLD_DIR)
 
-    # 1. Initialize Spark Session
-    # Note: When migrating to Databricks, the 'spark' session is already provided by the environment.
-    spark = SparkSession.builder \
+    # 1. Initialize Spark Session (Smart check for Databricks vs Local)
+    spark_builder = SparkSession.builder \
         .appName("TelAviv_Compensation_Gold") \
-        .master("local[*]") \
-        .config("spark.sql.legacy.timeParserPolicy", "LEGACY") \
-        .getOrCreate()
+        .config("spark.sql.legacy.timeParserPolicy", "LEGACY")
+    
+    if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
+        spark_builder = spark_builder.master("local[*]")
+        
+    spark = spark_builder.getOrCreate()
 
     logging.info("Reading Silver Layer Data...")
     df_businesses = spark.read.parquet(silver_businesses_path)
@@ -113,8 +113,9 @@ def calculate_compensation():
     logging.info(f"Business output successfully saved to: {business_output_path}")
     logging.info(f"Street output successfully saved to: {street_output_path}")
 
-    # Release Spark resources
-    spark.stop()
+    # Release Spark resources (skipped automatically if managed by Databricks)
+    if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
+        spark.stop()
 
 if __name__ == "__main__":
     calculate_compensation()

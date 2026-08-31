@@ -3,7 +3,7 @@ import os
 import logging
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import col, explode
-from config import BRONZE_DIR
+from config import BRONZE_DIR, SILVER_DIR
 
 # Configure standard logging for production monitoring
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -14,12 +14,13 @@ def process_businesses():
     bronze_path = os.path.join(root_dir, BRONZE_DIR)
     json_path = os.path.join(bronze_path, "businesses_raw.json")
     
-    silver_path = os.path.join(root_dir, "data", "silver", "businesses_clean.parquet")
+    silver_path = os.path.join(root_dir, SILVER_DIR, "businesses_clean.parquet")
 
-    spark = SparkSession.builder \
-        .appName("TelAviv_Businesses_Cleaning_Silver") \
-        .master("local[*]") \
-        .getOrCreate()
+    # Smart Spark Session initialization (compatible with both Local and Databricks)
+    spark_builder = SparkSession.builder.appName("TelAviv_Businesses_Cleaning_Silver")
+    if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
+        spark_builder = spark_builder.master("local[*]")
+    spark = spark_builder.getOrCreate()
 
     logging.info("Reading Raw Businesses JSON...")
     
@@ -53,8 +54,9 @@ def process_businesses():
     df_clean.coalesce(1).write.mode("overwrite").parquet(silver_path)
     logging.info(f"Success! Businesses saved to: {silver_path}")
     
-    # Gracefully release cluster resources
-    spark.stop()
+    # Gracefully release cluster resources (skipped automatically if managed by Databricks)
+    if "DATABRICKS_RUNTIME_VERSION" not in os.environ:
+        spark.stop()
 
 if __name__ == "__main__":
     process_businesses()
