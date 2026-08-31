@@ -1,46 +1,62 @@
+# src/data_ingestion.py
 import requests
 import os
+import logging
+from config import API_URLS, BRONZE_DIR
 
+# Configure standard logging for production monitoring
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 def download_data_from_sources():
     """
     Downloads raw data from the city's API and GCS bucket,
     and saves them locally to the bronze data layer.
     """
-    # 1. Set up the relative paths
-    # We want to save our raw files in data/bronze/
-    bronze_dir = "data/bronze"
+    
+    # CODE REVIEW FIX: Absolute Paths
+    # Dynamically resolve the absolute path to the project root to prevent CWD bugs.
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    root_dir = os.path.dirname(current_dir)
+    bronze_path = os.path.join(root_dir, BRONZE_DIR)
+    
+    os.makedirs(bronze_path, exist_ok=True)
 
-    # 2. Ensure the directory exists (Good engineering practice)
-    os.makedirs(bronze_dir, exist_ok=True)
-
-    # 3. Source 1: The Business API (JSON)
-    print("Downloading Business JSON from API...")
-    business_url = "https://gisn.tel-aviv.gov.il/arcgis/rest/services/IView2/MapServer/925/query?where=1%3D1&outFields=*&f=json"
-    business_response = requests.get(business_url)
-
-    # Check if the request was successful
-    if business_response.status_code == 200:
-        # We save it as JSON. The text property holds the raw string.
-        with open(f"{bronze_dir}/businesses_raw.json", "w", encoding='utf-8') as f:
+    # --- Fetching Business Data (JSON) ---
+    logging.info("Downloading Business JSON from API...")
+    try:
+        # Added a 15-second timeout to prevent the pipeline from hanging indefinitely
+        business_response = requests.get(API_URLS["businesses_json"], timeout=15)
+        
+        # Validate that the HTTP request was successful (Status 200 OK)
+        business_response.raise_for_status()
+        
+        json_path = os.path.join(bronze_path, "businesses_raw.json")
+        with open(json_path, "w", encoding='utf-8') as f:
             f.write(business_response.text)
-        print("Business JSON saved successfully!")
-    else:
-        print(f"Failed to download Business JSON. Status Code: {business_response.status_code}")
+            
+        logging.info("Business JSON saved successfully!")
+            
+    except requests.exceptions.RequestException as e:
+        logging.error(f"Network error occurred while fetching Business JSON: {e}")
+        # Re-raise the exception to formally fail the task in the orchestrator (e.g., Airflow)
+        raise 
 
-    # 4. Source 2: The Street Closures (CSV)
-    print("Downloading Street Closures CSV...")
-    closures_url = "https://storage.googleapis.com/test_onedatai/rechov_sagur.csv"
-    closures_response = requests.get(closures_url)
-
-    if closures_response.status_code == 200:
-        # We save it as CSV. We use 'wb' (write binary) for files from GCS
-        with open(f"{bronze_dir}/street_closures_raw.csv", "wb") as f:
+    # --- Fetching Street Closures Data (CSV) ---
+    logging.info("Downloading Street Closures CSV...")
+    try:
+        closures_response = requests.get(API_URLS["street_closures_csv"], timeout=15)
+        
+        closures_response.raise_for_status()
+        
+        csv_path = os.path.join(bronze_path, "street_closures_raw.csv")
+        with open(csv_path, "wb") as f:
             f.write(closures_response.content)
-        print("Street Closures CSV saved successfully!")
-    else:
-        print(f"Failed to download Street Closures CSV. Status Code: {closures_response.status_code}")
-
+            
+        logging.info("Street Closures CSV saved successfully!")
+            
+    except requests.exceptions.RequestException as e:
+         logging.error(f"Network error occurred while fetching Closures CSV: {e}")
+         raise 
 
 if __name__ == "__main__":
     download_data_from_sources()
